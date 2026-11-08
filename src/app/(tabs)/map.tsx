@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, type MapStyleElement } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -38,10 +38,12 @@ export default function MapScreen() {
   const { location, coords: me, fix } = useDriverLocation();
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
-  // How tall the stop cards (and the tab bar under them) is. Zero until it has been measured, and the
-  // first view waits for that, so it frames the stops in the space that is really left.
+  // How tall the stop cards (and the tab bar under them) are. Zero until they have been measured, and
+  // the first view waits for that, so it frames the stops in the space that is really left.
   const [sheetH, setSheetH] = useState(0);
   const [selectedId, setSelectedId] = useState<string | undefined>(focusId);
+  // Counts every time a stop is picked, even one that is already selected, so its pin plays the highlight again.
+  const [picks, setPicks] = useState(0);
 
   // Opening the map from a pickup's details selects that pickup.
   const focusKey = focusId ? `${focusId}:${focusNonce ?? ''}` : undefined;
@@ -49,6 +51,7 @@ export default function MapScreen() {
   if (focusKey !== seenFocusKey) {
     setSeenFocusKey(focusKey);
     setSelectedId(focusId);
+    setPicks((n) => n + 1);
   }
 
   const selected = pickups.find((p) => p.id === selectedId) ?? nextPickup ?? pickups[pickups.length - 1];
@@ -83,11 +86,12 @@ export default function MapScreen() {
     const stop = pickups.find((p) => p.id === id);
     if (!stop) return;
     setSelectedId(id);
+    setPicks((n) => n + 1);
     if (stop.coords) flyTo(stop.coords);
   };
 
-  // Arriving from a pickup's details centres on that pickup. Otherwise the first view frames all
-  // of today's stops, once the map and the stops have both loaded.
+  // Arriving from a pickup's details flies to that pickup. Otherwise the first view frames all of
+  // today's stops, once the map and the stops have both loaded.
   const focusCoords = pickups.find((p) => p.id === focusId)?.coords;
   const framed = useRef(false);
   const flownFor = useRef<string | undefined>(undefined);
@@ -137,14 +141,23 @@ export default function MapScreen() {
         {pickups.map((p) =>
           p.coords ? (
             <StopPin
-              // A new key when the look changes remounts the pin, so Google Maps redraws it.
-              key={`${p.id}-${p.status}-${p.id === nextPickup?.id}`}
+              key={p.id}
               pickup={p}
               coords={p.coords}
               isNext={p.id === nextPickup?.id}
+              selected={p.id === selected?.id}
+              picks={picks}
               onPress={() => choose(p.id)}
             />
           ) : null,
+        )}
+        {nextPickup?.coords && (
+          <NextLabel
+            key="next-label"
+            coords={nextPickup.coords}
+            name={nextPickup.customer.split(' ')[0]}
+            onPress={() => choose(nextPickup.id)}
+          />
         )}
       </MapView>
 
@@ -194,45 +207,144 @@ export default function MapScreen() {
   );
 }
 
-// A numbered stop on the map. Google Maps draws custom markers as a still image, so a new pin
-// tracks changes only for its first moment (to capture the fonts and icon), then stops; otherwise
-// it redraws every frame and the map stutters. The parent's key remounts it when its look changes.
+// Google Maps draws a custom marker as a still picture of the view, so it only looks at the view
+// for a short while after something changes (long enough for the selection animation), then stops;
+// tracking all the time redraws it every frame and the map stutters.
+const TRACK_MS = 1600;
+
+// Starts tracking whenever `look` changes and stops after `ms`.
+function useTrackViewChanges(look: string, ms = TRACK_MS) {
+  const [tracks, setTracks] = useState(true);
+  const [seen, setSeen] = useState(look);
+  if (look !== seen) {
+    setSeen(look);
+    setTracks(true);
+  }
+  useEffect(() => {
+    if (!tracks) return;
+    const t = setTimeout(() => setTracks(false), ms);
+    return () => clearTimeout(t);
+  }, [tracks, look, ms]);
+  return tracks;
+}
+
+// Room around the circle inside its marker for the highlight ring and the little bounce.
+const PIN_PAD = 10;
+
+// A numbered stop on the map. Its marker is a square centred on the circle, so the circle sits exactly
+// on the stop's coordinate on both maps (Apple Maps centres a marker on its position, and
+// `anchor` does the same for Google Maps). Picking a stop makes its pin pop, draws a yellow ring
+// around it and sends out one ripple, so it's clear which destination was chosen.
 function StopPin({
   pickup,
   coords,
   isNext,
+  selected,
+  picks,
   onPress,
 }: {
   pickup: Pickup;
   coords: LatLng;
   isNext: boolean;
+  selected: boolean;
+  picks: number;
   onPress: () => void;
 }) {
-  const [tracks, setTracks] = useState(true);
+  const size = isNext ? 48 : 36; // the circle StopMarker draws
+  const box = size + PIN_PAD * 2;
+  const [pop] = useState(() => new Animated.Value(1));
+  const [ring] = useState(() => new Animated.Value(0));
+  const [ripple] = useState(() => new Animated.Value(0));
+
   useEffect(() => {
-    const t = setTimeout(() => setTracks(false), 700);
-    return () => clearTimeout(t);
-  }, []);
+    if (!selected) {
+      pop.setValue(1);
+      ring.setValue(0);
+      ripple.setValue(0);
+      return;
+    }
+    pop.setValue(0.7);
+    ring.setValue(0);
+    ripple.setValue(0);
+    Animated.parallel([
+      Animated.spring(pop, { toValue: 1.12, friction: 4, tension: 160, useNativeDriver: true }),
+      Animated.spring(ring, { toValue: 1, friction: 5, tension: 140, useNativeDriver: true }),
+      Animated.timing(ripple, { toValue: 1, duration: 800, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+    ]).start();
+  }, [selected, picks, pop, ring, ripple]);
+
+  const tracks = useTrackViewChanges(`${pickup.status}|${isNext}|${selected}|${selected ? picks : 0}`);
 
   return (
     <Marker
       coordinate={coords}
       onPress={onPress}
       tracksViewChanges={tracks}
-      // Anchor on the centre of the circle, which sits under the "Next" label when there is one.
-      anchor={{ x: 0.5, y: isNext ? 60 / 84 : 0.5 }}
-      zIndex={isNext ? 10 : 1}
-      accessibilityLabel={`Stop ${pickup.stop}, ${pickup.customer}`}
+      anchor={{ x: 0.5, y: 0.5 }}
+      zIndex={selected ? 30 : isNext ? 20 : 10}
+      accessibilityLabel={`Stop ${pickup.stop}, ${pickup.customer}${pickup.status === 'completed' ? ', completed' : ''}${isNext ? ', next stop' : ''}${selected ? ', selected' : ''}`}
     >
-      <View style={{ alignItems: 'center' }}>
-        {isNext && (
-          <View style={styles.nextLabel}>
-            <Text style={styles.nextLabelText} numberOfLines={1}>
-              Next · {pickup.customer.split(' ')[0]}
-            </Text>
-          </View>
+      <View pointerEvents="none" style={{ width: box, height: box, alignItems: 'center', justifyContent: 'center' }}>
+        {selected && (
+          <>
+            <Animated.View
+              style={[
+                styles.ripple,
+                {
+                  width: size,
+                  height: size,
+                  opacity: ripple.interpolate({ inputRange: [0, 1], outputRange: [0.6, 0] }),
+                  transform: [{ scale: ripple.interpolate({ inputRange: [0, 1], outputRange: [1, 1.4] }) }],
+                },
+              ]}
+            />
+            <Animated.View
+              style={[
+                styles.ring,
+                {
+                  width: size + 14,
+                  height: size + 14,
+                  opacity: ring,
+                  transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }],
+                },
+              ]}
+            />
+          </>
         )}
-        <StopMarker pickup={pickup} isNext={isNext} />
+        <Animated.View style={{ transform: [{ scale: pop }] }}>
+          <StopMarker pickup={pickup} isNext={isNext} />
+        </Animated.View>
+      </View>
+    </Marker>
+  );
+}
+
+// The "Next · Name" tag floating above the next stop's pin. It is its own marker, centred on the
+// stop like the pin is: the tag sits at the top of a taller, otherwise empty box, so its centre (the
+// coordinate) is the middle of the box on both maps. It stays under the pins, so it never blocks a tap
+// on a stop beside it.
+const NEXT_RADIUS = 24; // half of the next stop's pin
+const LABEL_H = 28;
+const LABEL_GAP = 8;
+const LABEL_REACH = NEXT_RADIUS + LABEL_GAP + LABEL_H / 2; // from the coordinate up to the tag's middle
+
+function NextLabel({ coords, name, onPress }: { coords: LatLng; name: string; onPress: () => void }) {
+  const tracks = useTrackViewChanges(name, 800);
+  return (
+    <Marker
+      coordinate={coords}
+      onPress={onPress}
+      tracksViewChanges={tracks}
+      anchor={{ x: 0.5, y: 0.5 }}
+      zIndex={5}
+      accessible={false}
+    >
+      <View pointerEvents="none" style={{ height: (LABEL_REACH + LABEL_H / 2) * 2, alignItems: 'center' }}>
+        <View style={styles.nextLabel}>
+          <Text style={styles.nextLabelText} numberOfLines={1}>
+            Next · {name}
+          </Text>
+        </View>
       </View>
     </Marker>
   );
@@ -241,14 +353,26 @@ function StopPin({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.mapGround, overflow: 'hidden' },
   nextLabel: {
-    height: 28,
-    marginBottom: 8,
+    height: LABEL_H,
     paddingHorizontal: 10,
     borderRadius: 8,
     backgroundColor: colors.ink,
     justifyContent: 'center',
   },
   nextLabelText: { fontFamily: fonts.bold, fontSize: 13, color: colors.surface },
+  // The steady outline that stays on the selected stop after it has bounced in.
+  ring: {
+    position: 'absolute',
+    borderRadius: 999,
+    borderWidth: 4,
+    borderColor: colors.hiVis,
+  },
+  // One ripple that spreads out from the pin and fades.
+  ripple: {
+    position: 'absolute',
+    borderRadius: 999,
+    backgroundColor: colors.hiVis,
+  },
   topBar: {
     position: 'absolute',
     left: 16,
