@@ -97,17 +97,23 @@ export default function MapScreen() {
   const flownFor = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!mapReady || !sheetKnown) return;
-    if (focusCoords && focusKey) {
-      // Once per visit: later changes to the list of stops must not drag the camera back here.
-      if (flownFor.current !== focusKey) {
-        flownFor.current = focusKey;
+    // The map padding is set in the same instant the map becomes ready, and Android drops a camera
+    // move that starts then (the map stayed on its starting view, so the stops were never framed).
+    // Starting the move a moment later lets the padding settle first.
+    const timer = setTimeout(() => {
+      if (focusCoords && focusKey) {
+        // Once per visit: later changes to the list of stops must not drag the camera back here.
+        if (flownFor.current !== focusKey) {
+          flownFor.current = focusKey;
+          framed.current = true;
+          flyTo(focusCoords);
+        }
+      } else if (!framed.current && stopCoords.length) {
         framed.current = true;
-        flyTo(focusCoords);
+        fitAll();
       }
-    } else if (!framed.current && stopCoords.length) {
-      framed.current = true;
-      fitAll();
-    }
+    }, 400);
+    return () => clearTimeout(timer);
     // flyTo and fitAll read the latest padding and position; re-running for those would jump the camera.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapReady, sheetKnown, focusKey, focusCoords?.latitude, focusCoords?.longitude, stopCoords.length]);
