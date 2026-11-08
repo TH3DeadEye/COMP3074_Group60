@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, PROVIDER_GOOGLE, type MapStyleElement } from 'react-native-maps';
+import MapView, { Marker, type MapStyleElement } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/Icon';
@@ -85,9 +85,11 @@ export default function MapScreen() {
 
   return (
     <View style={styles.screen}>
+      {/* No `provider` on purpose: Android uses Google Maps and iOS uses Apple Maps. Forcing Google on
+          iOS needs an iOS Maps key and native setup this project doesn't have, and without it the map
+          silently draws nothing (blank grey screen). */}
       <MapView
         ref={mapRef}
-        provider={PROVIDER_GOOGLE}
         style={StyleSheet.absoluteFill}
         initialRegion={START_REGION}
         customMapStyle={MAP_STYLE}

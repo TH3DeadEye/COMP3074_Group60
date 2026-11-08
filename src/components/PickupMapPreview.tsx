@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
+import MapView, { Marker } from 'react-native-maps';
 
 import type { Pickup } from '@/data/model';
 import { useDriverLocation } from '@/lib/location';
@@ -51,9 +51,9 @@ export function PickupMapPreview({ pickup, onPress }: { pickup: Pickup; onPress:
       accessibilityLabel="Map preview: pickup pin and your location. Opens the route map."
       style={styles.box}
     >
+      {/* No `provider` on purpose (see map.tsx): Google on iOS draws nothing without an iOS key. */}
       <MapView
         ref={mapRef}
-        provider={PROVIDER_GOOGLE}
         style={StyleSheet.absoluteFill}
         initialRegion={{ ...target, latitudeDelta: 0.012, longitudeDelta: 0.012 }}
         showsUserLocation={location.state === 'ready'}
