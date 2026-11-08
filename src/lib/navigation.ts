@@ -70,7 +70,7 @@ export function distanceMeters(a: LatLng, b: LatLng) {
 }
 
 // City streets are roughly 1.3× the straight line, at about 30 km/h for a truck.
-function estimate(a: LatLng, b: LatLng): Eta {
+export function estimateEta(a: LatLng, b: LatLng): Eta {
   const meters = distanceMeters(a, b) * 1.3;
   return { meters, seconds: meters / (30_000 / 3600), approx: true };
 }
@@ -148,7 +148,7 @@ export function useEta(from: LatLng | undefined, to: LatLng | undefined): Eta | 
 
   if (!from || !to) return undefined;
   if (routed && sameSpot(routed.to, to)) return routed.eta;
-  return estimate(from, to);
+  return estimateEta(from, to);
 }
 
 const sameSpot = (a: LatLng, b: LatLng) => a.latitude === b.latitude && a.longitude === b.longitude;
