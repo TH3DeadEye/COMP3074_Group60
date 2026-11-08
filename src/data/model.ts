@@ -7,6 +7,8 @@ export type HistoryEntry = { title: string; meta: string };
 
 export type Pickup = {
   id: string;
+  /** Short reference shown in the UI ("P-1042"). The id above is a long database key. */
+  code: string;
   stop: number;
   customer: string;
   address: string;

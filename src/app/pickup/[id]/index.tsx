@@ -38,7 +38,7 @@ export default function PickupDetailsScreen() {
         >
           <Icon name="back" size={24} color={colors.ink} strokeWidth={2.2} />
         </Pressable>
-        <Text style={styles.headerTitle}>Pickup {pickup.id}</Text>
+        <Text style={styles.headerTitle}>Pickup {pickup.code}</Text>
         <Text style={styles.headerMeta}>
           Stop {pickup.stop} of {pickups.length}
         </Text>

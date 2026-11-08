@@ -71,9 +71,14 @@ function parseCoords(d: DocumentData): LatLng | undefined {
   return SEED_PICKUPS.find((sp) => sp.stop === Number(d.stop) && sp.customer === d.customer)?.coords;
 }
 
+// The demo pickups are numbered P-1040, P-1041, … by stop, like the original design. Pickups saved
+// before the code existed get the same value, so they look identical.
+export const demoCode = (stop: number) => `P-${1039 + stop}`;
+
 export function parsePickup(id: string, d: DocumentData): PickupBase {
   return {
     id,
+    code: typeof d.code === 'string' && d.code ? d.code : demoCode(Number(d.stop) || 0),
     stop: Number(d.stop) || 0,
     customer: String(d.customer ?? ''),
     address: String(d.address ?? ''),
@@ -155,6 +160,7 @@ export async function seedToday(db: Firestore, who: Who, date: string) {
     batch.set(doc(db, 'pickups', id), {
       driverUid: who.uid,
       date,
+      code: demoCode(sp.stop),
       stop: sp.stop,
       customer: sp.customer,
       address: sp.address,
