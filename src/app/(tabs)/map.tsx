@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, type MapStyleElement } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -144,22 +144,25 @@ export default function MapScreen() {
         onMapReady={() => setMapReady(true)}
         accessibilityLabel="Map of today's stops"
       >
-        {pickups.map((p) =>
-          p.coords ? (
+        {pickups.map((p) => {
+          if (!p.coords) return null;
+          const isNext = p.id === nextPickup?.id;
+          const isSelected = p.id === selected?.id;
+          return (
             <StopPin
-              key={p.id}
+              key={`${p.id}${redrawKey(`${p.status}|${isNext}|${isSelected}|${isSelected ? picks : 0}`)}`}
               pickup={p}
               coords={p.coords}
-              isNext={p.id === nextPickup?.id}
-              selected={p.id === selected?.id}
+              isNext={isNext}
+              selected={isSelected}
               picks={picks}
               onPress={() => choose(p.id)}
             />
-          ) : null,
-        )}
+          );
+        })}
         {nextPickup?.coords && (
           <NextLabel
-            key="next-label"
+            key={`next-label${redrawKey(nextPickup.customer)}`}
             coords={nextPickup.coords}
             name={nextPickup.customer.split(' ')[0]}
             onPress={() => choose(nextPickup.id)}
@@ -213,24 +216,23 @@ export default function MapScreen() {
   );
 }
 
-// Google Maps draws a custom marker as a still picture of the view, so it only looks at the view
-// for a short while after something changes (long enough for the selection animation), then stops;
-// tracking all the time redraws it every frame and the map stutters.
+// Google Maps on Android draws a custom marker as a still picture of its view, taken while the marker
+// is new. A marker whose content changes afterwards is never redrawn (switching `tracksViewChanges`
+// back on does not help), so a pin that changes, say a stop being completed or chosen, must be a
+// new marker: a new key remounts it. iOS pins are live views that simply update, and remounting
+// one would nudge it off its spot until the map next moves, so there the key stays the same.
+const redrawKey = (look: string) => (Platform.OS === 'android' ? `-${look}` : '');
+
+// How long a new marker is watched for changes (the fonts and icon loading, the selection
+// animation), then it stops; watching all the time redraws it every frame and the map stutters.
 const TRACK_MS = 1600;
 
-// Starts tracking whenever `look` changes and stops after `ms`.
-function useTrackViewChanges(look: string, ms = TRACK_MS) {
+function useTrackViewChanges(ms = TRACK_MS) {
   const [tracks, setTracks] = useState(true);
-  const [seen, setSeen] = useState(look);
-  if (look !== seen) {
-    setSeen(look);
-    setTracks(true);
-  }
   useEffect(() => {
-    if (!tracks) return;
     const t = setTimeout(() => setTracks(false), ms);
     return () => clearTimeout(t);
-  }, [tracks, look, ms]);
+  }, [ms]);
   return tracks;
 }
 
@@ -272,14 +274,16 @@ function StopPin({
     pop.setValue(0.7);
     ring.setValue(0);
     ripple.setValue(0);
+    // The JavaScript driver, on purpose: these views live inside a map marker whose picture is taken
+    // from their props, and values animated on the native side are not part of those props.
     Animated.parallel([
-      Animated.spring(pop, { toValue: 1.12, friction: 4, tension: 160, useNativeDriver: true }),
-      Animated.spring(ring, { toValue: 1, friction: 5, tension: 140, useNativeDriver: true }),
-      Animated.timing(ripple, { toValue: 1, duration: 800, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.spring(pop, { toValue: 1.12, friction: 4, tension: 160, useNativeDriver: false }),
+      Animated.spring(ring, { toValue: 1, friction: 5, tension: 140, useNativeDriver: false }),
+      Animated.timing(ripple, { toValue: 1, duration: 800, easing: Easing.out(Easing.quad), useNativeDriver: false }),
     ]).start();
   }, [selected, picks, pop, ring, ripple]);
 
-  const tracks = useTrackViewChanges(`${pickup.status}|${isNext}|${selected}|${selected ? picks : 0}`);
+  const tracks = useTrackViewChanges();
 
   return (
     <Marker
@@ -335,7 +339,7 @@ const LABEL_GAP = 8;
 const LABEL_REACH = NEXT_RADIUS + LABEL_GAP + LABEL_H / 2; // from the coordinate up to the tag's middle
 
 function NextLabel({ coords, name, onPress }: { coords: LatLng; name: string; onPress: () => void }) {
-  const tracks = useTrackViewChanges(name, 800);
+  const tracks = useTrackViewChanges(800);
   return (
     <Marker
       coordinate={coords}
