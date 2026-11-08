@@ -1,17 +1,18 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, type MapStyleElement } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/Icon';
+import { StopCarousel } from '@/components/StopCarousel';
 import { useTabBarInset } from '@/components/TabBar';
-import { AppButton, SheetHandle, StatusChip, StopMarker } from '@/components/ui';
+import { StopMarker } from '@/components/ui';
 import type { LatLng, Pickup } from '@/data/model';
 import { usePickups } from '@/data/pickups';
 import { locationProblem, useDriverLocation } from '@/lib/location';
-import { formatEta, openNavigation, useEta } from '@/lib/navigation';
-import { colors, fonts, tabular, type } from '@/theme';
+import { useEta } from '@/lib/navigation';
+import { colors, fonts } from '@/theme';
 
 // Downtown Toronto, used until the stops have loaded.
 const START_REGION = { latitude: 43.6532, longitude: -79.3832, latitudeDelta: 0.12, longitudeDelta: 0.12 };
@@ -21,6 +22,11 @@ const MAP_STYLE: MapStyleElement[] = [
   { featureType: 'poi', stylers: [{ visibility: 'off' }] },
   { featureType: 'transit', stylers: [{ visibility: 'off' }] },
 ];
+
+// How far the map zooms in on a stop that has been picked. Google Maps (Android) reads this as a zoom
+// level and Apple Maps (iOS) as the camera's height above the ground in metres, so each gets the
+// one it understands and ignores the other.
+const CLOSE_UP = { zoom: 15, altitude: 5000 };
 
 // Screen 4 · Route Map
 export default function MapScreen() {
@@ -32,7 +38,7 @@ export default function MapScreen() {
   const { location, coords: me, fix } = useDriverLocation();
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
-  // How tall the stop sheet (and the tab bar under it) is. Zero until it has been measured, and the
+  // How tall the stop cards (and the tab bar under them) is. Zero until it has been measured, and the
   // first view waits for that, so it frames the stops in the space that is really left.
   const [sheetH, setSheetH] = useState(0);
   const [selectedId, setSelectedId] = useState<string | undefined>(focusId);
@@ -47,19 +53,18 @@ export default function MapScreen() {
 
   const selected = pickups.find((p) => p.id === selectedId) ?? nextPickup ?? pickups[pickups.length - 1];
   const doneCount = pickups.filter((p) => p.status === 'completed').length;
-  const isNext = selected?.id === nextPickup?.id;
   const etaResult = useEta(me, selected?.coords);
-  const eta = formatEta(etaResult);
   const problem = locationProblem(location);
+  const noLocationNote = location.state === 'loading' ? 'Finding your location…' : 'Turn on location to see the distance.';
 
   const stopCoords = useMemo(
     () => pickups.map((p) => p.coords).filter((c): c is LatLng => !!c),
     [pickups],
   );
-  // The map keeps its content between the title bar at the top and the sheet at the bottom (see
+  // The map keeps its content between the title bar at the top and the cards at the bottom (see
   // `mapPadding` below), so flying to a stop centres it in the space that is left. fitToCoordinates
   // adds its own edge padding on top of that, so this is only the breathing room around the pins:
-  // putting the height of the sheet in here too counted it twice and squeezed every stop into the top.
+  // putting the height of the cards in here too counted it twice and squeezed every stop into the top.
   const barH = insets.top + 90;
   const sheetKnown = sheetH > 0;
   // The sides leave room for the "Next · Name" tag, which is wider than the pin it belongs to.
@@ -69,6 +74,16 @@ export default function MapScreen() {
   const fitAll = (withMe = true) => {
     const points = withMe && me ? [...stopCoords, me] : stopCoords;
     if (points.length) mapRef.current?.fitToCoordinates(points, { edgePadding: padding, animated: true });
+  };
+
+  const flyTo = (center: LatLng) => mapRef.current?.animateCamera({ center, ...CLOSE_UP }, { duration: 600 });
+
+  // Picking a stop (tapping its pin or card, or swiping to its card) selects it and flies the camera there.
+  const choose = (id: string) => {
+    const stop = pickups.find((p) => p.id === id);
+    if (!stop) return;
+    setSelectedId(id);
+    if (stop.coords) flyTo(stop.coords);
   };
 
   // Arriving from a pickup's details centres on that pickup. Otherwise the first view frames all
@@ -83,19 +98,19 @@ export default function MapScreen() {
       if (flownFor.current !== focusKey) {
         flownFor.current = focusKey;
         framed.current = true;
-        mapRef.current?.animateCamera({ center: focusCoords, zoom: 15 }, { duration: 500 });
+        flyTo(focusCoords);
       }
     } else if (!framed.current && stopCoords.length) {
       framed.current = true;
       fitAll();
     }
-    // fitAll reads the latest padding and position; re-running for those would jump the camera.
+    // flyTo and fitAll read the latest padding and position; re-running for those would jump the camera.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapReady, sheetKnown, focusKey, focusCoords?.latitude, focusCoords?.longitude, stopCoords.length]);
 
+  // The location button centres on the driver, or shows every stop when we don't know where they are.
   const recentre = () => {
-    setSelectedId(undefined);
-    if (me) mapRef.current?.animateCamera({ center: me, zoom: 15 }, { duration: 500 });
+    if (me) flyTo(me);
     else fitAll(false);
   };
 
@@ -127,7 +142,7 @@ export default function MapScreen() {
               pickup={p}
               coords={p.coords}
               isNext={p.id === nextPickup?.id}
-              onPress={() => setSelectedId(p.id)}
+              onPress={() => choose(p.id)}
             />
           ) : null,
         )}
@@ -162,52 +177,18 @@ export default function MapScreen() {
       )}
 
       {selected && (
-        // The glass tab bar floats over the bottom of the sheet, so the sheet's content stops above it.
-        <View
-          style={[styles.sheet, { paddingBottom: tabInset }]}
-          onLayout={(e) => setSheetH(e.nativeEvent.layout.height)}
-          accessibilityLabel={isNext ? 'Next stop' : 'Selected stop'}
-        >
-          <SheetHandle />
-          <View style={styles.rowBetween}>
-            <Text style={type.label}>
-              {isNext ? 'Next stop' : 'Stop'} · {selected.stop} of {pickups.length}
-            </Text>
-            <StatusChip status={selected.status} size="sm" />
-          </View>
-          <View style={{ gap: 2 }}>
-            <Text style={styles.customer}>{selected.customer}</Text>
-            <Text style={[styles.address, tabular]}>
-              {selected.address} · {selected.window}
-            </Text>
-          </View>
-          {me && selected.coords ? (
-            <View
-              style={{ flexDirection: 'row', alignItems: 'baseline', gap: 18 }}
-              accessibilityLabel={`${eta.km} kilometres, about ${eta.min} minutes`}
-            >
-              <Text style={[styles.distance, tabular]}>{eta.km} km</Text>
-              <Text style={[styles.distance, tabular]}>~{eta.min} min</Text>
-              {etaResult?.approx && <Text style={styles.approx}>estimate</Text>}
-            </View>
-          ) : (
-            <Text style={styles.address}>Turn on location to see the distance.</Text>
-          )}
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <AppButton
-              label="Start navigation"
-              icon="navigate"
-              variant="hiVis"
-              style={{ flex: 1 }}
-              onPress={() => openNavigation(selected)}
-            />
-            <AppButton
-              label="Details"
-              variant="outline"
-              onPress={() => router.push({ pathname: '/pickup/[id]', params: { id: selected.id } })}
-            />
-          </View>
-        </View>
+        // The cards float above the glass tab bar; the map keeps its content above them.
+        <StopCarousel
+          pickups={pickups}
+          selectedId={selected.id}
+          nextId={nextPickup?.id}
+          me={me}
+          selectedEta={etaResult}
+          noLocationNote={noLocationNote}
+          bottomInset={tabInset}
+          onSelect={choose}
+          onHeight={(h) => h > 0 && setSheetH(h)}
+        />
       )}
     </View>
   );
@@ -317,27 +298,4 @@ const styles = StyleSheet.create({
   },
   bannerText: { flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.surface },
   bannerAction: { fontFamily: fonts.bold, fontSize: 15, color: colors.hiVis },
-  sheet: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingTop: 10,
-    paddingHorizontal: 20,
-    paddingBottom: 18,
-    gap: 12,
-    shadowColor: '#000',
-    shadowOpacity: 0.12,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: -4 },
-    elevation: 12,
-  },
-  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  customer: { fontFamily: fonts.condBold, fontSize: 28, lineHeight: 31, color: colors.ink },
-  address: { fontFamily: fonts.regular, fontSize: 16, color: colors.muted },
-  distance: { fontFamily: fonts.condBold, fontSize: 30, color: colors.distance },
-  approx: { fontFamily: fonts.medium, fontSize: 14, color: colors.muted },
 });
