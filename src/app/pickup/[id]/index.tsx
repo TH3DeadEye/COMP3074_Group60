@@ -63,7 +63,7 @@ export default function PickupDetailsScreen() {
 
         <PickupMapPreview
           pickup={pickup}
-          onPress={() => router.navigate({ pathname: '/map', params: { stop: pickup.id } })}
+          onPress={() => router.navigate({ pathname: '/map', params: { stop: pickup.id, t: String(Date.now()) } })}
         />
 
         <Card style={styles.factsGrid}>

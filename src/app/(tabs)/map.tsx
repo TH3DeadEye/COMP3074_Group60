@@ -27,7 +27,8 @@ export default function MapScreen() {
   const insets = useSafeAreaInsets();
   const tabInset = useTabBarInset();
   const { pickups, nextPickup } = usePickups();
-  const { stop: focusId } = useLocalSearchParams<{ stop?: string }>();
+  // `stop` says which pickup to open on; `t` changes every time, so opening the same pickup twice still refocuses.
+  const { stop: focusId, t: focusNonce } = useLocalSearchParams<{ stop?: string; t?: string }>();
   const { location, coords: me, fix } = useDriverLocation();
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -37,9 +38,10 @@ export default function MapScreen() {
   const [selectedId, setSelectedId] = useState<string | undefined>(focusId);
 
   // Opening the map from a pickup's details selects that pickup.
-  const [seenFocusId, setSeenFocusId] = useState(focusId);
-  if (focusId !== seenFocusId) {
-    setSeenFocusId(focusId);
+  const focusKey = focusId ? `${focusId}:${focusNonce ?? ''}` : undefined;
+  const [seenFocusKey, setSeenFocusKey] = useState(focusKey);
+  if (focusKey !== seenFocusKey) {
+    setSeenFocusKey(focusKey);
     setSelectedId(focusId);
   }
 
@@ -73,18 +75,23 @@ export default function MapScreen() {
   // of today's stops, once the map and the stops have both loaded.
   const focusCoords = pickups.find((p) => p.id === focusId)?.coords;
   const framed = useRef(false);
+  const flownFor = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!mapReady || !sheetKnown) return;
-    if (focusCoords) {
-      mapRef.current?.animateCamera({ center: focusCoords, zoom: 15 }, { duration: 500 });
-      framed.current = true;
+    if (focusCoords && focusKey) {
+      // Once per visit: later changes to the list of stops must not drag the camera back here.
+      if (flownFor.current !== focusKey) {
+        flownFor.current = focusKey;
+        framed.current = true;
+        mapRef.current?.animateCamera({ center: focusCoords, zoom: 15 }, { duration: 500 });
+      }
     } else if (!framed.current && stopCoords.length) {
       framed.current = true;
       fitAll();
     }
     // fitAll reads the latest padding and position; re-running for those would jump the camera.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapReady, sheetKnown, focusCoords?.latitude, focusCoords?.longitude, stopCoords.length]);
+  }, [mapReady, sheetKnown, focusKey, focusCoords?.latitude, focusCoords?.longitude, stopCoords.length]);
 
   const recentre = () => {
     setSelectedId(undefined);
