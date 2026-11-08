@@ -31,7 +31,9 @@ export default function MapScreen() {
   const { location, coords: me, fix } = useDriverLocation();
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
-  const [sheetH, setSheetH] = useState(260);
+  // How tall the stop sheet (and the tab bar under it) is. Zero until it has been measured, and the
+  // first view waits for that, so it frames the stops in the space that is really left.
+  const [sheetH, setSheetH] = useState(0);
   const [selectedId, setSelectedId] = useState<string | undefined>(focusId);
 
   // Opening the map from a pickup's details selects that pickup.
@@ -52,7 +54,14 @@ export default function MapScreen() {
     () => pickups.map((p) => p.coords).filter((c): c is LatLng => !!c),
     [pickups],
   );
-  const padding = { top: insets.top + 110, right: 48, bottom: sheetH + 24, left: 48 };
+  // The map keeps its content between the title bar at the top and the sheet at the bottom (see
+  // `mapPadding` below), so flying to a stop centres it in the space that is left. fitToCoordinates
+  // adds its own edge padding on top of that, so this is only the breathing room around the pins:
+  // putting the height of the sheet in here too counted it twice and squeezed every stop into the top.
+  const barH = insets.top + 90;
+  const sheetKnown = sheetH > 0;
+  // The sides leave room for the "Next · Name" tag, which is wider than the pin it belongs to.
+  const padding = { top: 24, right: 64, bottom: 48, left: 64 };
 
   // Frame every stop, plus the driver if we know where they are.
   const fitAll = (withMe = true) => {
@@ -65,7 +74,7 @@ export default function MapScreen() {
   const focusCoords = pickups.find((p) => p.id === focusId)?.coords;
   const framed = useRef(false);
   useEffect(() => {
-    if (!mapReady) return;
+    if (!mapReady || !sheetKnown) return;
     if (focusCoords) {
       mapRef.current?.animateCamera({ center: focusCoords, zoom: 15 }, { duration: 500 });
       framed.current = true;
@@ -75,7 +84,7 @@ export default function MapScreen() {
     }
     // fitAll reads the latest padding and position; re-running for those would jump the camera.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapReady, focusCoords?.latitude, focusCoords?.longitude, stopCoords.length]);
+  }, [mapReady, sheetKnown, focusCoords?.latitude, focusCoords?.longitude, stopCoords.length]);
 
   const recentre = () => {
     setSelectedId(undefined);
@@ -99,7 +108,7 @@ export default function MapScreen() {
         toolbarEnabled={false}
         // Setting padding before the native map exists is a known cause of the Android
         // "Attempt to invoke virtual method ... on a null object reference" crash.
-        mapPadding={mapReady ? { top: 0, right: 0, bottom: sheetH, left: 0 } : undefined}
+        mapPadding={mapReady && sheetKnown ? { top: barH, right: 0, bottom: sheetH, left: 0 } : undefined}
         onMapReady={() => setMapReady(true)}
         accessibilityLabel="Map of today's stops"
       >
