@@ -135,7 +135,7 @@ export function signInErrorMessage(error: unknown): string {
     case 'auth/invalid-email':
     case 'auth/user-not-found':
     case 'auth/wrong-password':
-      return "Wrong email or password, or this isn't a driver account.";
+      return 'Wrong email or password.';
     case 'auth/user-disabled':
       return 'This account has been disabled. Contact dispatch.';
     case 'auth/too-many-requests':
