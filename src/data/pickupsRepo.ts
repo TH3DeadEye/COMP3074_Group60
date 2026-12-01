@@ -90,7 +90,6 @@ export function parsePickup(id: string, d: DocumentData): PickupBase {
     note: typeof d.note === 'string' && d.note ? d.note : undefined,
     status: d.status as PickupStatus,
     coords: parseCoords(d),
-    map: { x: Number(d.map?.x) || 0, y: Number(d.map?.y) || 0 },
   };
 }
 
@@ -194,7 +193,6 @@ export async function seedToday(db: Firestore, who: Who, date: string) {
       status: sp.status,
       lat: sp.coords.latitude,
       lng: sp.coords.longitude,
-      map: sp.map,
       updatedAt: serverTimestamp(),
     });
 

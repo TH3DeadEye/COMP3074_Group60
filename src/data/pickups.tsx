@@ -5,6 +5,7 @@ import { AppState } from 'react-native';
 import { identityOf, useAuth } from '@/data/auth';
 import { db } from '@/firebase';
 import {
+  byWindow,
   dateKey,
   dateLabel,
   type DriverInfo,
@@ -300,7 +301,7 @@ export function PickupsProvider({ children }: { children: ReactNode }) {
   const pickups = useMemo<Pickup[]>(() => {
     const history = historyByPickup(view.events);
     const fromServer = [...(view.pickups ?? [])]
-      .sort((a, b) => a.stop - b.stop)
+      .sort(byWindow)
       .map((p) => ({ ...p, history: history.get(p.id) ?? [] }));
     return applyQueue(fromServer, waiting, name);
   }, [view.pickups, view.events, waiting, name]);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { Pickup, PickupStatus, StatusUpdate } from '../../src/data/model';
+import { byWindow, windowStart, type Pickup, type PickupStatus, type StatusUpdate } from '../../src/data/model';
 import { applyQueue } from '../../src/data/syncQueue';
 import { canTransitionTo, isFinal, isValidStatusDetail, nextStatuses } from '../../src/data/transitions';
 
@@ -97,7 +97,6 @@ describe('offline status changes', () => {
     material: 'Mixed',
     status: 'scheduled',
     history: [],
-    map: { x: 0, y: 0 },
   };
   const update = (status: PickupStatus): StatusUpdate => ({
     id: status,
@@ -118,6 +117,32 @@ describe('offline status changes', () => {
     const missed: Pickup = { ...pickup, status: 'missed' };
     const [result] = applyQueue([missed], [update('in_progress')], 'Driver');
     assert.deepEqual(result, missed);
+  });
+});
+
+describe('window order', () => {
+  it('reads the opening time of a window', () => {
+    assert.equal(windowStart('08:00 – 09:00'), 480);
+    assert.equal(windowStart('13:30–14:30'), 810);
+    assert.equal(windowStart('anytime'), Infinity);
+  });
+
+  it('sorts by opening time, not stop number', () => {
+    const list = [
+      { window: '13:30 – 14:30', stop: 1 },
+      { window: '08:00 – 09:00', stop: 3 },
+      { window: '09:30 – 10:30', stop: 2 },
+    ];
+    assert.deepEqual([...list].sort(byWindow).map((p) => p.window), ['08:00 – 09:00', '09:30 – 10:30', '13:30 – 14:30']);
+  });
+
+  it('breaks ties by stop number and puts unreadable windows last', () => {
+    const list = [
+      { window: 'anytime', stop: 1 },
+      { window: '09:00 – 10:00', stop: 5 },
+      { window: '09:00 – 10:00', stop: 4 },
+    ];
+    assert.deepEqual([...list].sort(byWindow).map((p) => p.stop), [4, 5, 1]);
   });
 });
 

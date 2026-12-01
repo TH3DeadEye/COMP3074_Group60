@@ -21,8 +21,6 @@ export type Pickup = {
   history: HistoryEntry[];
   /** Where the stop is. Undefined if dispatch didn't give coordinates; the map then skips the marker. */
   coords?: LatLng;
-  // Marker position on the old mock route map. No longer drawn; kept until dispatch stops sending it.
-  map: { x: number; y: number };
 };
 
 // What the screens show about the signed-in driver. Name comes from the account, the rest from
@@ -58,6 +56,18 @@ export const statusTitle: Record<PickupStatus, string> = {
 
 export function historyTitle(status: PickupStatus, detail?: string | null) {
   return detail ? `${statusTitle[status]} · ${detail}` : statusTitle[status];
+}
+
+/** Minutes after midnight that a window such as "08:00 – 09:00" opens, or Infinity if it can't be read. */
+export function windowStart(window: string): number {
+  const m = /(\d{1,2}):(\d{2})/.exec(window);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : Infinity;
+}
+
+/** Orders pickups by when their window opens, then by stop number. */
+export function byWindow(a: { window: string; stop: number }, b: { window: string; stop: number }) {
+  const diff = windowStart(a.window) - windowStart(b.window);
+  return diff === 0 || Number.isNaN(diff) ? a.stop - b.stop : diff;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
