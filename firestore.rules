@@ -31,12 +31,16 @@ service cloud.firestore {
           && event.driverUid == request.auth.uid
           && event.date == next.date
           && event.status == next.status
+          && event.fromStatus == resource.data.status
           && event.at == request.time;
     }
 
+    // The first rows of a new account's history. They have no real "from" status except that a
+    // completed demo pickup was in progress just before.
     function isSeedEvent(eventId, event, pickup) {
-      return (eventId == event.pickupId + '_e0' && event.status == 'scheduled')
-          || (eventId == event.pickupId + '_e1' && event.status == 'completed' && pickup.status == 'completed');
+      return (eventId == event.pickupId + '_e0' && event.status == 'scheduled' && event.fromStatus == null)
+          || (eventId == event.pickupId + '_e1' && event.status == 'completed' && event.fromStatus == 'in_progress'
+              && pickup.status == 'completed');
     }
 
     function matchesPickup(eventId, event) {
@@ -45,6 +49,7 @@ service cloud.firestore {
       return pickup.driverUid == request.auth.uid && pickup.date == event.date
           && (exists(path)
             ? pickup.lastEventId == eventId && pickup.status == event.status
+              && event.fromStatus == get(path).data.status
               && pickup.updatedAt == request.time && validStatusDetail(event.status, event.detail)
             : isSeedEvent(eventId, event, pickup));
     }

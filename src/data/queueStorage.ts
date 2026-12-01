@@ -18,6 +18,7 @@ function isUpdate(x: unknown): x is StatusUpdate {
     typeof u.status === 'string' &&
     STATUSES.includes(u.status) &&
     typeof u.clientAt === 'number' &&
+    (u.from === undefined || (typeof u.from === 'string' && STATUSES.includes(u.from))) &&
     (u.detail === undefined || typeof u.detail === 'string')
   );
 }

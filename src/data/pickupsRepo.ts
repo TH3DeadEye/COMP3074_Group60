@@ -9,6 +9,7 @@ import {
   where,
   writeBatch,
   type DocumentData,
+  type DocumentReference,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -39,6 +40,8 @@ export type DriverDoc = { truck?: string; truckType?: string; shift?: string };
 export type PickupEvent = {
   id: string;
   pickupId: string;
+  /** The status before this change. Null for the first entry, and for entries saved before it was recorded. */
+  fromStatus: PickupStatus | null;
   status: PickupStatus;
   detail: string | null;
   byName: string;
@@ -97,6 +100,7 @@ export function parseEvent(id: string, d: DocumentData): PickupEvent {
   return {
     id,
     pickupId: String(d.pickupId ?? ''),
+    fromStatus: typeof d.fromStatus === 'string' ? (d.fromStatus as PickupStatus) : null,
     status: d.status as PickupStatus,
     detail: typeof d.detail === 'string' && d.detail ? d.detail : null,
     byName: String(d.byName ?? ''),
@@ -124,8 +128,11 @@ export function historyByPickup(events: PickupEvent[]): Map<string, HistoryEntry
  */
 export async function commitUpdate(db: Firestore, who: Who, update: StatusUpdate) {
   const eventRef = doc(db, 'pickupEvents', update.id);
+  const pickupRef = doc(db, 'pickups', update.pickupId);
+  // An update queued by an older build didn't note where it started from, so ask the server.
+  const from = update.from ?? (await statusOnServer(pickupRef));
   const batch = writeBatch(db);
-  batch.update(doc(db, 'pickups', update.pickupId), {
+  batch.update(pickupRef, {
     status: update.status,
     updatedAt: serverTimestamp(),
     lastEventId: update.id,
@@ -134,6 +141,7 @@ export async function commitUpdate(db: Firestore, who: Who, update: StatusUpdate
     pickupId: update.pickupId,
     driverUid: who.uid,
     date: update.date,
+    fromStatus: from,
     status: update.status,
     detail: update.detail ?? null,
     byUid: who.uid,
@@ -153,11 +161,18 @@ export async function commitUpdate(db: Firestore, who: Who, update: StatusUpdate
     if (
       existing?.byUid !== who.uid || existing.pickupId !== update.pickupId || existing.date !== update.date ||
       existing.status !== update.status || existing.clientAt !== update.clientAt ||
-      existing.detail !== (update.detail ?? null)
+      existing.detail !== (update.detail ?? null) ||
+      (update.from !== undefined && existing.fromStatus !== update.from)
     ) {
       throw error;
     }
   }
+}
+
+async function statusOnServer(ref: DocumentReference): Promise<PickupStatus> {
+  const status = (await getDocFromServer(ref)).data()?.status;
+  if (typeof status !== 'string') throw Object.assign(new Error('Pickup not found'), { code: 'not-found' });
+  return status as PickupStatus;
 }
 
 /** Creates the driver's profile document if it doesn't exist yet (it can't be changed later). */
@@ -196,11 +211,19 @@ export async function seedToday(db: Firestore, who: Who, date: string) {
       updatedAt: serverTimestamp(),
     });
 
-    const event = (suffix: string, status: PickupStatus, detail: string | null, byName: string, clientAt: number) =>
+    const event = (
+      suffix: string,
+      fromStatus: PickupStatus | null,
+      status: PickupStatus,
+      detail: string | null,
+      byName: string,
+      clientAt: number,
+    ) =>
       batch.set(doc(db, 'pickupEvents', `${id}_${suffix}`), {
         pickupId: id,
         driverUid: who.uid,
         date,
+        fromStatus,
         status,
         detail,
         byUid: who.uid,
@@ -209,8 +232,8 @@ export async function seedToday(db: Firestore, who: Who, date: string) {
         at: serverTimestamp(),
       });
 
-    event('e0', 'scheduled', `Assigned to ${DEMO_DRIVER.truck}`, 'Dispatcher A. Lee', at(7, 2));
-    if (sp.doneAt) event('e1', 'completed', null, who.name, at(sp.doneAt[0], sp.doneAt[1]));
+    event('e0', null, 'scheduled', `Assigned to ${DEMO_DRIVER.truck}`, 'Dispatcher A. Lee', at(7, 2));
+    if (sp.doneAt) event('e1', 'in_progress', 'completed', null, who.name, at(sp.doneAt[0], sp.doneAt[1]));
   }
 
   await batch.commit();

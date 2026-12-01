@@ -40,6 +40,8 @@ export type StatusUpdate = {
   id: string;
   pickupId: string;
   date: string;
+  /** The status the pickup had just before this change. Missing on updates queued by older builds. */
+  from?: PickupStatus;
   status: PickupStatus;
   detail?: string;
   /** When the driver made the change, on their phone (ms). */

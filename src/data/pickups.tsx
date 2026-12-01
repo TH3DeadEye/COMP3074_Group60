@@ -351,7 +351,10 @@ export function PickupsProvider({ children }: { children: ReactNode }) {
         const pending = queueRef.current.filter((u) => u.pickupId === id && !eventIds.has(u.id));
         const [current] = applyQueue([pickup], pending, name);
         if (!canTransitionTo(current.status, status)) return false;
-        changeQueue((q) => [...q, { id: newId(), pickupId: id, date: today, status, detail, clientAt: Date.now() }]);
+        changeQueue((q) => [
+          ...q,
+          { id: newId(), pickupId: id, date: today, from: current.status, status, detail, clientAt: Date.now() },
+        ]);
         setRejectedOwner(null);
         return true;
       },

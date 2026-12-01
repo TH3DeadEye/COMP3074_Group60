@@ -27,8 +27,8 @@ function dbFor(uid: string) {
   return env.authenticatedContext(uid).firestore() as unknown as Firestore;
 }
 
-function change(pickupId: string, status: PickupStatus, detail?: string): StatusUpdate {
-  return { id: `${pickupId}-${status}`, pickupId, date, status, detail, clientAt: 1 };
+function change(pickupId: string, from: PickupStatus, status: PickupStatus, detail?: string): StatusUpdate {
+  return { id: `${pickupId}-${status}`, pickupId, date, from, status, detail, clientAt: 1 };
 }
 
 before(async () => {
@@ -47,7 +47,7 @@ before(async () => {
         batch.set(doc(db, 'pickups', `${from}-${to}`), { status: from, date, driverUid: driver.uid });
       }
     }
-    for (const id of ['replay', 'missed-reason', 'audit-required', 'race']) {
+    for (const id of ['replay', 'missed-reason', 'audit-required', 'race', 'wrong-from', 'no-from', 'legacy']) {
       batch.set(doc(db, 'pickups', id), { status: 'scheduled', date, driverUid: driver.uid });
     }
     await batch.commit();
@@ -63,7 +63,7 @@ it('the server agrees with the client for every status pair', async () => {
   for (const from of statuses) {
     for (const to of statuses) {
       const id = `${from}-${to}`;
-      const update = change(id, to, to === 'missed' ? 'No access' : undefined);
+      const update = change(id, from, to, to === 'missed' ? 'No access' : undefined);
       const save = commitUpdate(db, driver, update);
       if (canTransitionTo(from, to)) await assertSucceeds(save);
       else await assertFails(save);
@@ -75,13 +75,43 @@ it('the server agrees with the client for every status pair', async () => {
 it('enforces a Missed reason and the 200-character note limit', async () => {
   const db = dbFor(driver.uid);
   const id = 'missed-reason';
-  await assertFails(commitUpdate(db, driver, change(id, 'missed')));
-  await assertFails(commitUpdate(db, driver, change(id, 'missed', 'Fake reason')));
-  await assertFails(commitUpdate(db, driver, change(id, 'missed', 'No access — ' + 'a'.repeat(201))));
+  await assertFails(commitUpdate(db, driver, change(id, 'scheduled', 'missed')));
+  await assertFails(commitUpdate(db, driver, change(id, 'scheduled', 'missed', 'Fake reason')));
+  await assertFails(commitUpdate(db, driver, change(id, 'scheduled', 'missed', 'No access — ' + 'a'.repeat(201))));
   const detail = 'No access — ' + 'a'.repeat(198) + '\nz';
-  const update = change(id, 'missed', detail);
+  const update = change(id, 'scheduled', 'missed', detail);
   await assertSucceeds(commitUpdate(db, driver, update));
-  assert.equal((await getDoc(doc(db, 'pickupEvents', update.id))).data()?.detail, detail);
+  const row = (await getDoc(doc(db, 'pickupEvents', update.id))).data();
+  assert.equal(row?.detail, detail);
+  assert.equal(row?.fromStatus, 'scheduled');
+});
+
+it('rejects an audit row that names the wrong starting status', async () => {
+  const db = dbFor(driver.uid);
+  await assertFails(commitUpdate(db, driver, change('wrong-from', 'in_progress', 'missed', 'No access')));
+  await assertFails(commitUpdate(db, driver, change('wrong-from', 'completed', 'missed', 'No access')));
+  assert.equal((await getDoc(doc(db, 'pickups', 'wrong-from'))).data()?.status, 'scheduled');
+});
+
+it('requires every audit row to record the status before the change', async () => {
+  const db = dbFor(driver.uid);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'pickups', 'no-from'), {
+    status: 'in_progress', updatedAt: serverTimestamp(), lastEventId: 'no-from-event',
+  });
+  batch.set(doc(db, 'pickupEvents', 'no-from-event'), {
+    pickupId: 'no-from', date, driverUid: driver.uid, status: 'in_progress', byUid: driver.uid,
+    byName: driver.name, at: serverTimestamp(), clientAt: 1, detail: null,
+  });
+  await assertFails(batch.commit());
+  assert.equal((await getDoc(doc(db, 'pickups', 'no-from'))).data()?.status, 'scheduled');
+});
+
+it('looks up the starting status for an update queued by an older build', async () => {
+  const db = dbFor(driver.uid);
+  const queuedEarlier: StatusUpdate = { ...change('legacy', 'scheduled', 'in_progress'), from: undefined };
+  await assertSucceeds(commitUpdate(db, driver, queuedEarlier));
+  assert.equal((await getDoc(doc(db, 'pickupEvents', queuedEarlier.id))).data()?.fromStatus, 'scheduled');
 });
 
 it('requires the pickup and audit row to be written together by its driver', async () => {
@@ -91,18 +121,18 @@ it('requires the pickup and audit row to be written together by its driver', asy
   const patch = { status: 'in_progress', updatedAt: serverTimestamp(), lastEventId: eventId };
   await assertFails(updateDoc(doc(db, 'pickups', pickupId), patch));
   await assertFails(setDoc(doc(db, 'pickupEvents', eventId), {
-    pickupId, date, driverUid: driver.uid, status: 'in_progress', byUid: driver.uid,
+    pickupId, date, driverUid: driver.uid, fromStatus: 'scheduled', status: 'in_progress', byUid: driver.uid,
     byName: driver.name, at: serverTimestamp(), clientAt: 1, detail: null,
   }));
   await assertFails(getDoc(doc(dbFor(other.uid), 'pickups', pickupId)));
-  await assertFails(commitUpdate(dbFor(other.uid), other, change(pickupId, 'in_progress')));
+  await assertFails(commitUpdate(dbFor(other.uid), other, change(pickupId, 'scheduled', 'in_progress')));
 });
 
 it('replays an acknowledged update without reopening the pickup or adding a duplicate audit row', async () => {
   const db = dbFor(driver.uid);
-  const start = change('replay', 'in_progress');
+  const start = change('replay', 'scheduled', 'in_progress');
   await assertSucceeds(commitUpdate(db, driver, start));
-  await assertSucceeds(commitUpdate(db, driver, change('replay', 'completed', 'Done')));
+  await assertSucceeds(commitUpdate(db, driver, change('replay', 'in_progress', 'completed', 'Done')));
   await assertSucceeds(commitUpdate(db, driver, start));
   assert.equal((await getDoc(doc(db, 'pickups', 'replay'))).data()?.status, 'completed');
   const rows = await getDocs(eventsQuery(db, driver.uid, date));
@@ -111,7 +141,7 @@ it('replays an acknowledged update without reopening the pickup or adding a dupl
 
 it('records only one of two concurrent final updates', async () => {
   const db = dbFor(driver.uid);
-  const update = change('race', 'missed', 'No access');
+  const update = change('race', 'scheduled', 'missed', 'No access');
   const results = await Promise.allSettled([
     commitUpdate(db, driver, update),
     commitUpdate(db, driver, { ...update, id: 'race-second', detail: 'Blocked bin' }),
@@ -130,4 +160,7 @@ it('still seeds new accounts with pickups and initial history', async () => {
   const events = await getDocs(eventsQuery(db, newDriver.uid, date));
   assert.equal(pickups.size, 6);
   assert.ok(events.size >= pickups.size);
+  for (const row of events.docs) {
+    assert.equal(row.data().fromStatus, row.id.endsWith('_e0') ? null : 'in_progress', row.id);
+  }
 });
