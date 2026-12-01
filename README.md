@@ -71,10 +71,27 @@ Each signed-in driver only ever sees their own data, and the app updates live wh
 | --- | --- | --- |
 | `drivers/{uid}` | truck, truck type, shift | read |
 | `pickups/{id}` | one pickup for one day | read; change status with a matching audit event |
-| `pickupEvents/{id}` | the audit log: one row per status change (who, what, when) | read; add rows, never edit or delete |
+| `pickupEvents/{id}` | the audit log: one row per status change (status before and after, who, when) | read; add rows, never edit or delete |
 
 - **First sign-in:** if a driver has no pickups for today, the app files six demo pickups and their starting history under their account. This is a stand-in for dispatch. The `create` rules for `drivers` and `pickups` exist only for this and would be removed once a back end creates pickups.
-- **Status changes:** Scheduled pickups can move to In progress or Missed. In progress pickups can move to Completed or Missed. Completed, Missed and Cancelled are final. Missed requires a reason, and any status note is limited to 200 characters. Firestore checks the transition and its matching audit entry together. Pickup Details reads these entries as status history.
+- **Status changes:** Scheduled pickups can move to In progress or Missed. In progress pickups can move to Completed or Missed. Completed, Missed and Cancelled are final. Missed requires a reason, and any status note is limited to 200 characters. Firestore checks the transition and its matching audit entry together, and rejects an entry whose "from" status isn't the pickup's real status. Pickup Details reads these entries as status history, newest first.
+- **Sorting:** today's pickups are ordered by when their time window opens, then by stop number.
+- **Accounts:** the login screen lets anyone create an account, and every account is treated as a driver. Checking a Driver role or an active flag needs a back end that manages users, so it is left out of this prototype.
+
+## Differences from the design proposal
+
+The screens and status rules follow the proposal. The data model is simpler, because there is no dispatch back end yet.
+
+| Proposal | As built |
+| --- | --- |
+| Log entries in `pickups/{id}/statusLog/{logId}` | Top-level `pickupEvents/{id}` with `pickupId`, `fromStatus`, `status`, `detail`, `byUid`, `byName`, `clientAt` (phone time) and `at` (server time) |
+| Separate `reason` and `note` fields | One `detail` field: the reason, then " — " and the note, e.g. "No access — gate locked" |
+| `trucks` and `routes` collections | Truck, truck type and shift are fields on `drivers/{uid}` |
+| `windowStart` and `windowEnd` timestamps | One `window` text such as "08:00 – 09:00" |
+| `latitude` and `longitude` | `lat` and `lng` |
+| Only accounts with the Driver role can sign in | Not checked (see Accounts above) |
+| Status chips Scheduled, Active, Done, Missed | Today shows Done, To go, Missed and Cancelled |
+| Firestore offline cache for pending writes | A queue saved on the phone, so changes survive a restart and show "Waiting to sync" |
 - **Offline:** a status change is saved on the phone first and shown straight away, marked "Waiting to sync". It is sent as soon as there is a connection, oldest first, even if the app was closed in between. Each change keeps the time the driver made it, and sending the same change twice can't create a duplicate audit row. The Today chip shows "N waiting" or "Offline", and the Profile card explains the state. Signing out with changes still waiting keeps them for that account's next sign-in.
 
 ## Scripts
@@ -109,7 +126,9 @@ For an Android demo build, run these checks with a test account.
 | Route map | Deny and then grant location permission. Verify the driver's dot, recentering, numbered status markers, map preview and next-stop ETA. Test Navigate with and without the Google Maps app. |
 | Auth and sync | Try invalid credentials, then sign in with a test driver. Go offline, update a pickup and relaunch. Confirm the pending count, reconnect, then verify the count clears and history has one entry. Confirm a second account only sees its own pickups. |
 
-Release the updated app and `firestore.rules` together. The rules require the audit event ID written by this version when a driver changes status.
+Release the updated app and `firestore.rules` together. The rules require the audit event ID and the `fromStatus` written by this version when a driver changes status, so a phone still running an older build can't change a status once the new rules are published. Install the new build on every test phone first.
+
+If `npx firebase-tools` fails with a `SlowBuffer` error, the installed Firebase CLI is too old for the Node version. Use Node 22, or update the CLI.
 
 ## Screens
 
