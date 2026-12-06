@@ -2,10 +2,25 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { Pickup, PickupStatus, StatusUpdate } from '../../src/data/model';
+import { historyByPickup, parseEvent } from '../../src/data/pickupsRepo';
 import { applyQueue } from '../../src/data/syncQueue';
 import { canTransitionTo, isFinal, isValidStatusDetail, nextStatuses } from '../../src/data/transitions';
 
 const ALL: PickupStatus[] = ['scheduled', 'in_progress', 'completed', 'missed', 'cancelled'];
+
+it('displays synced transitions and keeps older audit entries readable', () => {
+  const entry = { pickupId: 'pickup', byName: 'Driver', clientAt: 1 };
+  const history = historyByPickup([
+    parseEvent('legacy', { ...entry, status: 'scheduled', detail: 'Assigned to truck' }),
+    parseEvent('current', {
+      ...entry, clientAt: 2, previousStatus: 'scheduled', status: 'missed', detail: 'No access',
+    }),
+  ]);
+  assert.deepEqual(history.get('pickup')?.map(({ title }) => title), [
+    'Scheduled → Missed · No access',
+    'Scheduled · Assigned to truck',
+  ]);
+});
 
 // The whole rule book, written out independently of the code: these are the only moves a driver
 // may make. Everything else must be refused.
@@ -109,7 +124,7 @@ describe('offline status changes', () => {
   it('applies a start and completion in queue order', () => {
     const [result] = applyQueue([pickup], [update('in_progress'), update('completed')], 'Driver');
     assert.equal(result.status, 'completed');
-    assert.deepEqual(result.history.map((entry) => entry.title), ['Completed', 'In progress']);
+    assert.deepEqual(result.history.map((entry) => entry.title), ['In progress → Completed', 'Scheduled → In progress']);
     assert.ok(result.history.every((entry) => entry.meta.includes('Waiting to sync')));
   });
 
