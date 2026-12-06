@@ -30,13 +30,15 @@ service cloud.firestore {
       return event.pickupId == pickupId
           && event.driverUid == request.auth.uid
           && event.date == next.date
+          && event.previousStatus == resource.data.status
           && event.status == next.status
           && event.at == request.time;
     }
 
     function isSeedEvent(eventId, event, pickup) {
-      return (eventId == event.pickupId + '_e0' && event.status == 'scheduled')
-          || (eventId == event.pickupId + '_e1' && event.status == 'completed' && pickup.status == 'completed');
+      return event.get('previousStatus', null) == null
+          && ((eventId == event.pickupId + '_e0' && event.status == 'scheduled')
+          || (eventId == event.pickupId + '_e1' && event.status == 'completed' && pickup.status == 'completed'));
     }
 
     function matchesPickup(eventId, event) {

@@ -21,11 +21,11 @@ export function applyQueue(pickups: Pickup[], queue: StatusUpdate[], byName: str
     const pending: Pickup['history'] = [];
     for (const u of mine) {
       if (!canTransitionTo(status, u.status) || !isValidStatusDetail(u.status, u.detail)) continue;
-      status = u.status;
       pending.unshift({
-        title: historyTitle(u.status, u.detail),
+        title: historyTitle(u.status, u.detail, status),
         meta: `${timeLabel(u.clientAt)} · ${byName} · Waiting to sync`,
       });
+      status = u.status;
     }
     return { ...p, status, history: [...pending, ...p.history] };
   });
