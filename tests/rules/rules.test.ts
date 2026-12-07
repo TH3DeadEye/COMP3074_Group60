@@ -65,8 +65,12 @@ it('the server agrees with the client for every status pair', async () => {
       const id = `${from}-${to}`;
       const update = change(id, to, to === 'missed' ? 'No access' : undefined);
       const save = commitUpdate(db, driver, update);
-      if (canTransitionTo(from, to)) await assertSucceeds(save);
-      else await assertFails(save);
+      if (canTransitionTo(from, to)) {
+        await assertSucceeds(save);
+        const event = (await getDoc(doc(db, 'pickupEvents', update.id))).data();
+        assert.equal(event?.previousStatus, from);
+        assert.equal(event?.status, to);
+      } else await assertFails(save);
       assert.equal((await getDoc(doc(db, 'pickups', id))).data()?.status, canTransitionTo(from, to) ? to : from);
     }
   }
@@ -91,9 +95,19 @@ it('requires the pickup and audit row to be written together by its driver', asy
   const patch = { status: 'in_progress', updatedAt: serverTimestamp(), lastEventId: eventId };
   await assertFails(updateDoc(doc(db, 'pickups', pickupId), patch));
   await assertFails(setDoc(doc(db, 'pickupEvents', eventId), {
-    pickupId, date, driverUid: driver.uid, status: 'in_progress', byUid: driver.uid,
+    pickupId, date, driverUid: driver.uid, previousStatus: 'scheduled', status: 'in_progress', byUid: driver.uid,
     byName: driver.name, at: serverTimestamp(), clientAt: 1, detail: null,
   }));
+  for (const previousStatus of [undefined, 'in_progress']) {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'pickups', pickupId), patch);
+    batch.set(doc(db, 'pickupEvents', eventId), {
+      pickupId, date, driverUid: driver.uid, status: 'in_progress', byUid: driver.uid,
+      byName: driver.name, at: serverTimestamp(), clientAt: 1, detail: null,
+      ...(previousStatus === undefined ? {} : { previousStatus }),
+    });
+    await assertFails(batch.commit());
+  }
   await assertFails(getDoc(doc(dbFor(other.uid), 'pickups', pickupId)));
   await assertFails(commitUpdate(dbFor(other.uid), other, change(pickupId, 'in_progress')));
 });

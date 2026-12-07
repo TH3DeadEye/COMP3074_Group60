@@ -54,8 +54,9 @@ export const statusTitle: Record<PickupStatus, string> = {
   cancelled: 'Cancelled',
 };
 
-export function historyTitle(status: PickupStatus, detail?: string | null) {
-  return detail ? `${statusTitle[status]} · ${detail}` : statusTitle[status];
+export function historyTitle(status: PickupStatus, detail?: string | null, previousStatus?: PickupStatus | null) {
+  const title = previousStatus ? `${statusTitle[previousStatus]} → ${statusTitle[status]}` : statusTitle[status];
+  return detail ? `${title} · ${detail}` : title;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');

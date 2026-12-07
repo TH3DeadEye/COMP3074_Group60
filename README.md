@@ -71,11 +71,12 @@ Each signed-in driver only ever sees their own data, and the app updates live wh
 | --- | --- | --- |
 | `drivers/{uid}` | truck, truck type, shift | read |
 | `pickups/{id}` | one pickup for one day | read; change status with a matching audit event |
-| `pickupEvents/{id}` | the audit log: one row per status change (who, what, when) | read; add rows, never edit or delete |
+| `pickupEvents/{id}` | the audit log: one row per status change (who, previous status, new status, when) | read; add rows, never edit or delete |
 
 - **First sign-in:** if a driver has no pickups for today, the app files six demo pickups and their starting history under their account. This is a stand-in for dispatch. The `create` rules for `drivers` and `pickups` exist only for this and would be removed once a back end creates pickups.
-- **Status changes:** Scheduled pickups can move to In progress or Missed. In progress pickups can move to Completed or Missed. Completed, Missed and Cancelled are final. Missed requires a reason, and any status note is limited to 200 characters. Firestore checks the transition and its matching audit entry together. Pickup Details reads these entries as status history.
-- **Offline:** a status change is saved on the phone first and shown straight away, marked "Waiting to sync". It is sent as soon as there is a connection, oldest first, even if the app was closed in between. Each change keeps the time the driver made it, and sending the same change twice can't create a duplicate audit row. The Today chip shows "N waiting" or "Offline", and the Profile card explains the state. Signing out with changes still waiting keeps them for that account's next sign-in.
+- **Status changes:** Scheduled pickups can move to In progress or Missed. In progress pickups can move to Completed or Missed. Completed, Missed and Cancelled are final. Missed requires a reason, and any status note is limited to 200 characters. Firestore checks the transition and its matching audit entry together. Pickup Details shows the previous and new status (for example, Scheduled → In progress), along with the existing note, time and name. Entries without a previous status, including legacy rows and demo starting history, display the recorded status.
+- **Offline:** a status change is saved on the phone first and shown straight away, marked "Waiting to sync" with the expected transition. It is sent as soon as there is a connection, oldest first, even if the app was closed in between. Sync reads the current Firestore status in the same transaction that updates the pickup and appends its audit row. Each change keeps the time the driver made it, and sending the same change twice can't create a duplicate audit row. The Today chip shows "N waiting" or "Offline", and the Profile card explains the state. Signing out with changes still waiting keeps them for that account's next sign-in.
+- **Driver-only access:** the proposal lists restricting sign-in and account creation to approved drivers as Must Have. Implementation is deferred to next semester. Signed-in accounts currently have access to their own data.
 
 ## Scripts
 
@@ -105,11 +106,11 @@ For an Android demo build, run these checks with a test account.
 | Area | Check |
 | --- | --- |
 | Today and Profile | Confirm the current date, status totals and driver email. Pull down to refresh. Check loading, empty and error states. Cancel sign-out, then confirm it and verify the app returns to Login. Check 48 dp touch targets and contrast with larger text and glass effects enabled. |
-| Pickup Details | Open a Scheduled pickup. Confirm the sheet offers In progress and Missed. Verify the reason and 200-character note limit, mark it Missed, then verify the update button stays disabled and history shows the reason. Repeat with In progress → Completed. |
+| Pickup Details | Open a Scheduled pickup. Confirm the sheet offers In progress and Missed. Verify the reason and 200-character note limit, mark it Missed, then verify the update button stays disabled and history shows Scheduled → Missed and the reason. Repeat with In progress → Completed. |
 | Route map | Deny and then grant location permission. Verify the driver's dot, recentering, numbered status markers, map preview and next-stop ETA. Test Navigate with and without the Google Maps app. |
 | Auth and sync | Try invalid credentials, then sign in with a test driver. Go offline, update a pickup and relaunch. Confirm the pending count, reconnect, then verify the count clears and history has one entry. Confirm a second account only sees its own pickups. |
 
-Release the updated app and `firestore.rules` together. The rules require the audit event ID written by this version when a driver changes status.
+Release the updated app and `firestore.rules` together. The rules require a matching audit event ID and previous status. Older app builds cannot submit status updates after these rules are deployed.
 
 ## Screens
 

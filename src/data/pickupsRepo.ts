@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocFromServer,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   where,
@@ -39,6 +40,7 @@ export type DriverDoc = { truck?: string; truckType?: string; shift?: string };
 export type PickupEvent = {
   id: string;
   pickupId: string;
+  previousStatus: PickupStatus | null;
   status: PickupStatus;
   detail: string | null;
   byName: string;
@@ -93,6 +95,7 @@ export function parseEvent(id: string, d: DocumentData): PickupEvent {
   return {
     id,
     pickupId: String(d.pickupId ?? ''),
+    previousStatus: (d.previousStatus as PickupStatus | undefined) ?? null,
     status: d.status as PickupStatus,
     detail: typeof d.detail === 'string' && d.detail ? d.detail : null,
     byName: String(d.byName ?? ''),
@@ -106,7 +109,7 @@ export function historyByPickup(events: PickupEvent[]): Map<string, HistoryEntry
   const byPickup = new Map<string, HistoryEntry[]>();
   for (const e of sorted) {
     const list = byPickup.get(e.pickupId) ?? [];
-    list.push({ title: historyTitle(e.status, e.detail), meta: `${timeLabel(e.clientAt)} · ${e.byName}` });
+    list.push({ title: historyTitle(e.status, e.detail, e.previousStatus), meta: `${timeLabel(e.clientAt)} · ${e.byName}` });
     byPickup.set(e.pickupId, list);
   }
   return byPickup;
@@ -115,30 +118,33 @@ export function historyByPickup(events: PickupEvent[]): Map<string, HistoryEntry
 /* ---------- writes ---------- */
 
 /**
- * Records a status change: the pickup's new status and an audit event, in one atomic batch.
+ * Records a status change: the pickup's new status and an audit event, in one transaction that reads the previous status.
  * The security rules only let a driver touch their own pickups and only append events.
  */
 export async function commitUpdate(db: Firestore, who: Who, update: StatusUpdate) {
   const eventRef = doc(db, 'pickupEvents', update.id);
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'pickups', update.pickupId), {
-    status: update.status,
-    updatedAt: serverTimestamp(),
-    lastEventId: update.id,
-  });
-  batch.set(eventRef, {
-    pickupId: update.pickupId,
-    driverUid: who.uid,
-    date: update.date,
-    status: update.status,
-    detail: update.detail ?? null,
-    byUid: who.uid,
-    byName: who.name,
-    clientAt: update.clientAt,
-    at: serverTimestamp(),
-  });
+  const pickupRef = doc(db, 'pickups', update.pickupId);
   try {
-    await batch.commit();
+    await runTransaction(db, async (transaction) => {
+      const pickup = await transaction.get(pickupRef);
+      transaction.update(pickupRef, {
+        status: update.status,
+        updatedAt: serverTimestamp(),
+        lastEventId: update.id,
+      });
+      transaction.set(eventRef, {
+        pickupId: update.pickupId,
+        driverUid: who.uid,
+        date: update.date,
+        previousStatus: pickup.data()?.status,
+        status: update.status,
+        detail: update.detail ?? null,
+        byUid: who.uid,
+        byName: who.name,
+        clientAt: update.clientAt,
+        at: serverTimestamp(),
+      });
+    });
   } catch (error) {
     if (typeof error !== 'object' || !error || !('code' in error) || error.code !== 'permission-denied') {
       throw error;
@@ -197,6 +203,7 @@ export async function seedToday(db: Firestore, who: Who, date: string) {
         pickupId: id,
         driverUid: who.uid,
         date,
+        previousStatus: null,
         status,
         detail,
         byUid: who.uid,
