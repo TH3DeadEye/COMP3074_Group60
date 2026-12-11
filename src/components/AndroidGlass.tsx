@@ -8,7 +8,13 @@ type Lib = typeof import('@uginy/react-native-liquid-glass');
 // It is native code, so it only exists inside a development build, never in Expo Go; and the
 // shader needs Android 13 (API 33). It also runs its native setup the moment it is imported, so
 // the checks happen BEFORE the require. Anywhere they fail, Glass uses its plain translucent panel.
+// Switched off: on a real build the shader draws a muddy grey panel with colour smears (it samples a
+// picture of what is behind it that doesn't match the screen), while the plain panel looks clean.
+// Set this to true to try the shader again.
+const SHADER_GLASS_ENABLED = false;
+
 function loadLib(): Lib | null {
+  if (!SHADER_GLASS_ENABLED) return null;
   if (Platform.OS !== 'android' || typeof Platform.Version !== 'number' || Platform.Version < 33) return null;
   if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient) return null; // Expo Go
   try {

@@ -58,10 +58,9 @@ The login card, tab bar and a few accents use a glass look that depends on the d
 | Where | What you get |
 | --- | --- |
 | iOS 26 or later | Apple's real liquid glass (`expo-glass-effect`) |
-| Android 13+ in a development build (`npm run android`) | A shader-based glass (`@uginy/react-native-liquid-glass`) with refraction and edge glow |
-| Expo Go, older iOS/Android, or Reduce Transparency on | A plain translucent panel in the same shape |
+| Android, Expo Go, iOS before 26, or Reduce Transparency on | A plain translucent panel in the same shape |
 
-The Android library is native code, so after pulling this change run `npm run android` once to rebuild. It is excluded from iOS builds on purpose.
+Android has a shader-based glass (`@uginy/react-native-liquid-glass`) for Android 13+ development builds, but it is switched off (`SHADER_GLASS_ENABLED` in `src/components/AndroidGlass.tsx`). On a real build it drew a muddy grey panel with colour smears, so Android uses the plain panel. If you turn it on, run `npm run android` to rebuild; the library is excluded from iOS builds on purpose.
 
 ## How the data works
 
